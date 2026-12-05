@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 
 import argparse
-from git import Repo
+from git import Repo, Actor
 import logging
 from subprocess import call
 
@@ -10,12 +10,20 @@ LIVE_REPO = 'jguegant.github.io'
 BLOG_FOLDER = 'blogs'
 OUTPUT_FOLDER = "output"
 
+def currentBranchName(repo):
+    # active_branch raises on a detached HEAD (submodules are checked out
+    # detached); accept a detached HEAD pointing at the master commit.
+    if repo.head.is_detached:
+        if 'master' in repo.refs and repo.head.commit == repo.refs['master'].commit:
+            return 'master'
+        return None
+    return repo.active_branch.name
+
 def checkRepoStatus(repo, name):
-    branch = repo.active_branch
-    branchName = branch.name
+    branchName = currentBranchName(repo)
 
     if branchName != 'master':
-        logging.error("You must be on master in [{}] before deployment.".format(name)) 
+        logging.error("You must be on master in [{}] before deployment.".format(name))
         return False
 
     countModifiedFiles = len(repo.index.diff(None))
@@ -31,16 +39,15 @@ def checkRepoStatus(repo, name):
 def prepareBlogRepo(name):
     # Let's check if everything has been commited.
     repo = Repo(name)
-    
-    branch = repo.active_branch
-    branchName = branch.name
+
+    branchName = currentBranchName(repo)
 
     if not checkRepoStatus(repo, name):
         return False, ""
 
     # Let's push master on origin in case.
     logging.info("Pushing [{}].".format(name))
-    repo.remotes.origin.push(repo.head)
+    repo.remotes.origin.push(branchName)
 
     # Clean first.
     logging.info("Executing make clean in [{}].".format(name))
@@ -58,7 +65,7 @@ def prepareBlogRepo(name):
         logging.error("Error while publishing [{}].".format(name)) 
         return False, ""
 
-    return True, branch.commit.message + " - " + branch.commit.hexsha
+    return True, repo.head.commit.message + " - " + repo.head.commit.hexsha
 
 
 def moveToLiveRepoAndPush(blogName, blogRepoName, lastCommitMessage):
@@ -72,9 +79,7 @@ def moveToLiveRepoAndPush(blogName, blogRepoName, lastCommitMessage):
     if not checkRepoStatus(liveRepo, LIVE_REPO):
         return
 
-    branch = liveRepo.active_branch
-    branchName = branch.name
-
+    branchName = currentBranchName(liveRepo)
 
     logging.info("Cleaning {}".format(liveBlogFolder))
     call("rm -rf {}".format(liveBlogFolder), shell=True)
@@ -86,11 +91,11 @@ def moveToLiveRepoAndPush(blogName, blogRepoName, lastCommitMessage):
     commitMessage = "[Deployement of {}] {}".format(blogRepoName, lastCommitMessage)
     logging.info("Creating a commit for [{}]: {}".format(blogName, commitMessage))
     liveRepo.git.add(BLOG_FOLDER)
-    index.commit(commitMessage)
+    index.commit(commitMessage, author=Actor("Jean Guegant", "jguegant@gmail.com"))
 
     # Let's push master on origin in case.
     logging.info("Pushing [{}].".format(LIVE_REPO))
-    liveRepo.remotes.origin.push(liveRepo.head)
+    liveRepo.remotes.origin.push(branchName)
 
 
 def deployBlog(name):
@@ -113,4 +118,6 @@ def main():
 
     deployBlog(args.blogname)
 
-main()
+
+if __name__ == '__main__':
+    main()
